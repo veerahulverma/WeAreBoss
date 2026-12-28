@@ -5,7 +5,7 @@ use lib '/usr/local/cpanel';
 use Whostmgr::ACLS (); use Whostmgr::HTMLInterface (); use Cpanel::Form (); use Cpanel::JSON (); use Cpanel::SafeRun::Object (); use MIME::Base64 ();
 my $HOME = '/usr/local/cpanel/whostmgr/docroot/cgi/weareboss';
 my %me = ( name => 'Rahul Verma', user => 'veerahulverma', github => 'https://github.com/veerahulverma' );
-my @menu = ( [ ports => 'Allow Port' ], [ https => 'HTTPS Redirect' ], [ cloudflare => 'Cloudflare' ], [ about => 'About' ] );
+my @menu = ( [ security => 'Security' ], [ ports => 'Allow Port' ], [ https => 'HTTPS Redirect' ], [ cloudflare => 'Cloudflare' ], [ about => 'About' ] );
 Whostmgr::ACLS::init_acls();
 if ( !Whostmgr::ACLS::hasroot() ) { print "Status: 403\r\nContent-type: text/plain\r\n\r\nOnly root can open this page.\n"; exit; }
 sub esc { my $t = shift // ''; $t =~ s/&/&amp;/g; $t =~ s/</&lt;/g; $t =~ s/>/&gt;/g; $t =~ s/"/&quot;/g; return $t; }
@@ -17,6 +17,7 @@ sub tool {
 }
 sub engine { my ( $cmd, $in ) = @_; return tool( 'engine.py', [$cmd], $in ); }
 sub tasks { my ( $d, $e ) = tool( 'tasks.py', [ @{ $_[0] } ], $_[1] ); return ( $d, $e || ( $d && $d->{'error'} ) ); }
+sub guard { my ( $d, $e ) = tool( 'guard.py', [ @{ $_[0] } ], $_[1] ); return ( $d, $e || ( $d && $d->{'error'} ) ); }
 sub updater { my ( $d, $e ) = tool( 'updater.py', [@_] ); return ( $d, $e || ( $d && $d->{'error'} ) ); }
 my $f = Cpanel::Form::parseform(); my $post = ( $ENV{'REQUEST_METHOD'} // '' ) eq 'POST';
 my $page = ( grep { $_->[0] eq ( $f->{'page'} // '' ) } @menu ) ? $f->{'page'} : $menu[0][0];
@@ -52,6 +53,28 @@ if ( $page eq 'https' || $page eq 'cloudflare' ) {
     elsif ( $page eq 'cloudflare' && $do eq 'cfips' ) { ( $t, $err ) = tasks( ['cfips'] ); $msg = 'The list was checked.' if !$err; }
     elsif ( $page eq 'cloudflare' && $do eq 'restart' ) { ( $t, $err ) = tasks( [ 'restart', $f->{'id'} // '' ] ); $msg = 'The tunnel is running again.' if !$err; }
     else { ( $t, $err ) = tasks( ['status'] ); }
+}
+my $g;
+if ( $page eq 'security' ) {
+    my $do = $post ? $f->{'do'} // '' : ''; my @cmd = ('status'); my $in; my $ok = 0;
+    if ( $do =~ /^(on|off):([a-z0-9]+)$/ || $do eq 'picked' || $do eq 'all' ) {
+        if ( $do =~ /^off:(\w+)$/ ) { @cmd = ( 'off', $1 ); }
+        else {
+            my @ids = $do =~ /^on:(\w+)$/ ? ($1) : map { /^pick:(\w+)$/ ? $1 : () } keys %$f;
+            @ids = split /,/, $f->{'missing'} // '' if $do eq 'all';
+            @cmd = ('setup'); $in = Cpanel::JSON::Dump( { ids => \@ids, values => { map { /^v:(\w+)$/ ? ( $1 => $f->{$_} ) : () } keys %$f } } );
+        }
+        $ok = 1;
+    }
+    elsif ( $do eq 'scan' ) { @cmd = ('scan'); $msg = 'The scan has started. It runs in the background.'; }
+    elsif ( $do eq 'testmail' ) { @cmd = ('testmail'); $msg = 'A test email is on its way.'; }
+    elsif ( $do eq 'ports' ) { @cmd = ('ports'); $in = Cpanel::JSON::Dump( { open => $f->{'open'} // '', cf => $f->{'cf'} ? 1 : 0 } ); }
+    elsif ( $do eq 'ports-keep' ) { @cmd = ('ports-keep'); $msg = 'The new ports are kept.'; }
+    elsif ( $do eq 'ports-undo' ) { @cmd = ('ports-now-undo'); $msg = 'The earlier ports are back.'; }
+    elsif ( $do eq 'ports-back' ) { @cmd = ('ports-back'); }
+    ( $g, $err ) = guard( \@cmd, $in ); $msg = undef if $err;
+    # A fresh address, so a reload never sends the same change twice
+    if ( $ok && !$err ) { print "Status: 303\r\nLocation: index.cgi?page=security\r\n\r\n"; exit; }
 }
 my $u;
 if ( $page eq 'about' ) {
@@ -100,6 +123,61 @@ if ($s) {
     }
     print q{</div><div class="save" id="wabs"><span role="status">No unsaved changes</span><button type="button" id="wabu" hidden>Undo changes</button><button class="main" name="do" value="save">Save</button></div></form>
 <script>} . slurp('app.js') . '</script>';
+}
+if ($g) {
+    my @it = @{ $g->{'items'} }; my $job = $g->{'job'} // {}; my $run = $job->{'running'}; my $dis = $run ? ' disabled' : '';
+    my @use = grep { $_->{'state'} ne 'na' } @it; my $on = grep { $_->{'state'} eq 'on' } @use; my @todo = grep { $_->{'state'} !~ /^(on|error)$/ } @use;
+    my $n = @use; my $left = @todo; my $pct = $n ? int( 100 * $on / $n ) : 0;
+    my ( @groups, %in ); for (@it) { push @groups, $_->{'group'} if !$in{ $_->{'group'} }; push @{ $in{ $_->{'group'} } }, $_; }
+    my %pill = ( on => [ '', 'On' ], off => [ ' off', 'Off' ], part => [ ' new', 'Partly on' ], old => [ ' new', 'Older job' ], missing => [ ' off', 'Not installed' ], na => [ ' grey', 'Not needed' ], error => [ ' new', 'Not readable' ] );
+    my %res = ( waiting => 'Waiting', running => 'Working', done => 'Done', failed => 'Failed' );
+    if ( $job->{'steps'} && ( $run || $job->{'stopped'} || time - $job->{'at'} < 1800 ) ) {
+        print '<section class="card job" id="wabj"' . ( $run ? ' data-run="1"' : '' ) . ' role="status"><h3>' . ( $run ? 'Working on it. This page refreshes itself.' : $job->{'stopped'} ? 'The last change stopped before it finished' : 'Last change' ) . '</h3><ul>'
+          . join( '', map { my $w = $_->{'result'}; '<li class="' . esc($w) . '"><span>' . ( $res{$w} // '' ) . '</span><div>' . esc( $_->{'name'} ) . ( $_->{'do'} eq 'off' ? ', turn off' : '' ) . ( $_->{'why'} ? '<p>' . esc( $_->{'why'} ) . '</p>' : '' ) . '</div></li>' } @{ $job->{'steps'} } ) . '</ul></section>';
+    }
+    print qq{<form method="post" action="index.cgi?page=security" id="wabg"><button name="do" value="none" class="first" tabindex="-1" aria-hidden="true"></button><input type="hidden" name="missing" value="} . join( ',', map { $_->{'id'} } @todo ) . qq{">
+<section class="card sum"><div><h3>$on of $n on</h3><div class="meter"><i style="width:$pct%"></i></div><p class="hint">} . ( $left ? 'Set up everything at once, or tick what you want in the list. The port list below is separate, because you confirm it yourself.' : 'Everything in the list is on.' ) . '</p></div>'
+      . ( $left ? qq{<button class="main" name="do" value="all" id="waball"$dis>Set up everything ($left)</button>} : '' ) . '</section>';
+    print '<div class="chips cats" role="group" aria-label="Show a category"><button type="button" class="chip" value="all" aria-pressed="true">All <b>' . "$on/$n" . '</b></button>'
+      . join( '', map { my @a = grep { $_->{'state'} ne 'na' } @{ $in{$_} }; my $k = grep { $_->{'state'} eq 'on' } @a; '<button type="button" class="chip" value="' . esc($_) . '" aria-pressed="false">' . esc($_) . " <b>$k/" . @a . '</b></button>' } @groups ) . '</div>';
+    for my $name (@groups) {
+        print '<section class="grp" data-g="' . esc($name) . '"><h3>' . esc($name) . '</h3><div class="list">';
+        for my $i ( @{ $in{$name} } ) {
+            my ( $id, $st, $e ) = ( $i->{'id'}, $i->{'state'}, esc( $i->{'name'} ) ); my $p = $pill{$st}; my $can = $st !~ /^(on|na|error)$/;
+            my $label = $st eq 'on' ? ( !$i->{'can_off'} ? 'Installed' : 'On' ) : $p->[1];
+            print '<div class="row item"><div class="pickbox">' . ( $can ? qq{<input type="checkbox" class="pick" name="pick:$id" value="1" aria-label="Select $e"$dis>} : '' ) . qq{</div><div class="what"><b>$e</b> <span class="pill$p->[0]">$label</span><p>} . esc( $i->{'text'} ) . '</p>' . ( $i->{'detail'} ? '<p class="now">' . esc( $i->{'detail'} ) . '</p>' : '' ) . '</div><div class="ctl">';
+            if ( my $x = $i->{'field'} ) { if ( $st ne 'na' ) { my $more = $x->{'type'} eq 'number' ? ' min="1" max="999999"' : ''; print '<label class="fld">' . esc( $x->{'label'} ) . qq{ <input type="$x->{type}" name="v:$id" value="} . esc( $x->{'value'} ) . qq{"$more$dis></label>}; } }
+            my $ask = esc( $i->{'ask'} );
+            if ($can) { my $b = $st eq 'missing' ? ( $id =~ /^(scan|alert)$/ ? 'Install and turn on' : 'Install' ) : $st eq 'old' ? 'Move here' : $st eq 'part' ? 'Finish' : 'Turn on'; print qq{<button name="do" value="on:$id" data-ask="$ask" aria-label="$b: $e"$dis>$b</button>}; }
+            elsif ( $st eq 'on' ) {
+                print qq{<button name="do" value="on:$id" aria-label="Save: $e"$dis>Save</button>} if $i->{'field'};
+                print qq{<button name="do" value="scan"$dis>Scan now</button>} if $id eq 'scan';
+                print qq{<button name="do" value="testmail"$dis>Send a test</button>} if $id eq 'alert';
+                print qq{<button class="plain" name="do" value="off:$id" data-ask="Turn off: $e?" aria-label="Turn off: $e"$dis>Turn off</button>} if $i->{'can_off'};
+            }
+            print '</div></div>';
+        }
+        print '</div></section>';
+    }
+    print qq{<div class="save" id="wabt" hidden><span role="status"></span><button type="button" class="plain" id="wabx">Clear</button><button class="main" name="do" value="picked"$dis>Set up selected</button></div></form>};
+    my $w = $g->{'ports'};
+    print '<section class="card grp ports" data-g="Firewall"><h3>Open ports ' . ( !$w->{'ready'} ? '<span class="pill off">Firewall not ready</span>' : $w->{'locked'} ? '<span class="pill">Locked</span>' : '<span class="pill off">Not locked</span>' ) . '</h3>';
+    if ( !$w->{'ready'} ) { print '<p class="hint">firewalld is not running, or its default zone accepts everything.</p>'; }
+    elsif ( $w->{'left'} ) {
+        my $l = $w->{'left'};
+        print qq{<p class="hint">The new ports are on trial. Open WHM and one of your sites in a new private window. If both work, keep them. Without an answer the earlier ports come back by themselves.</p><p class="count" id="wabl" data-left="$l" role="timer">} . sprintf( '%d:%02d', int( $l / 60 ), $l % 60 ) . '</p><div class="acts"><form method="post" action="index.cgi?page=security"><button class="main" name="do" value="ports-keep">Keep the new ports</button></form><form method="post" action="index.cgi?page=security"><button name="do" value="ports-undo">Bring the earlier ports back</button></form></div>';
+    }
+    else {
+        my @open = $w->{'locked'} ? @{ $w->{'open'} } : ( @{ $w->{'ssh'} }, 25, 2083, 2087 ); @open = grep { !/^(80|443)$/ } @open;
+        my $cf = $w->{'cf'} ? ' checked' : ''; my $no = $w->{'realip'} ? '' : ' disabled';
+        print '<p class="hint">Everything that is not in this list is closed to the outside. SSH (' . esc( join ', ', @{ $w->{'ssh'} } ) . ') always stays open. If this server answers DNS for your domains, add 53. If people use mail apps, add 465, 587, 993 and 995.</p>';
+        print '<p class="hint">Services open now: ' . esc( join ', ', @{ $w->{'services'} } ) . '.</p>' if @{ $w->{'services'} };
+        print '<p class="hint">' . scalar( @{ $w->{'extra'} } ) . ' other accept rules were added by hand. They stay.</p>' if @{ $w->{'extra'} };
+        print qq{<form method="post" action="index.cgi?page=security" id="wabo" data-ssh="} . esc( join ',', @{ $w->{'ssh'} } ) . '" data-listen="' . esc( join ';', map { "$_->{port}=$_->{name}" } @{ $w->{'listening'} } ) . qq{"><label class="fld wide">Open to everyone <input type="text" name="open" value="} . esc( join ', ', @open ) . qq{" autocomplete="off" spellcheck="false"></label>
+<label class="chk"><input type="checkbox" name="cf" value="1"$cf$no><span><b>Ports 80 and 443 for Cloudflare only</b>} . ( $no ? 'Turn on Real visitor addresses first.' : 'A site that is not behind Cloudflare closes. The daily address list update is turned on too.' ) . qq{</span></label>
+<p class="now" id="wabw" role="status"></p><div class="acts"><button class="main" name="do" value="ports" data-ask="The new ports are tried for 5 minutes. If you do not confirm them, the earlier ones come back."$dis>Try these ports</button></form>} . ( $w->{'undo'} ? '<form method="post" action="index.cgi?page=security"><button name="do" value="ports-back">Go back to the earlier list</button></form>' : '' ) . '</div>';
+    }
+    print '</section><script>' . slurp('guard.js') . '</script>';
 }
 if ( $page eq 'https' && $t ) {
     my %off = map { $_ => 1 } @{ $t->{'https'}{'off'} };
@@ -150,7 +228,7 @@ if ( $page eq 'about' ) {
     print '<form method="post"><button name="do" value="check">Check for updates</button></form>';
     if ( $u && $u->{'can_go_back'} ) { print '<form method="post"><button name="do" value="back">Go back to the earlier version</button></form>'; }
     print '</div><p class="hint">Your choices stay as they are when you update.</p></section>
-<section class="card"><h3>What WeAreBoss does</h3><ul class="does"><li><b>Controls sign-in pages</b>Choose which domains can open WHM and cPanel.</li><li><b>Keeps you in</b>The server address stays open on ports 2087 and 2083.</li><li><b>Sends port 80 to https</b>Tests each domain first, so none ends in a loop.</li><li><b>Looks after Cloudflare</b>Keeps the address list current and restarts a tunnel that is down.</li></ul></section></div>';
+<section class="card"><h3>What WeAreBoss does</h3><ul class="does"><li><b>Sets up security</b>Malware scan, sign-in rules, updates, firewall, database, mail and PHP from one page.</li><li><b>Controls sign-in pages</b>Choose which domains can open WHM and cPanel.</li><li><b>Keeps you in</b>The server address stays open on ports 2087 and 2083.</li><li><b>Sends port 80 to https</b>Tests each domain first, so none ends in a loop.</li><li><b>Looks after Cloudflare</b>Keeps the address list current and restarts a tunnel that is down.</li></ul></section></div>';
 }
 print '</div>';
 Whostmgr::HTMLInterface::deffooter();

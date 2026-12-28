@@ -324,4 +324,4 @@ def main():
         if cmd in ('apply', 'off'): raise SystemExit(str(e))
         extra = {'error': str(e)}
     print(json.dumps(dict(status(), **extra)))
-main()
+if __name__ == '__main__': main()
