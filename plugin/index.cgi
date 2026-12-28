@@ -57,11 +57,11 @@ if ( $page eq 'https' || $page eq 'cloudflare' ) {
 my $g;
 if ( $page eq 'security' ) {
     my $do = $post ? $f->{'do'} // '' : ''; my @cmd = ('status'); my $in; my $ok = 0;
-    if ( $do =~ /^(on|off):([a-z0-9]+)$/ || $do eq 'picked' || $do eq 'all' ) {
+    if ( $do =~ /^(on|off):([a-z0-9]+)$/ || $do =~ /^(picked|all|programs)$/ ) {
         if ( $do =~ /^off:(\w+)$/ ) { @cmd = ( 'off', $1 ); }
         else {
             my @ids = $do =~ /^on:(\w+)$/ ? ($1) : map { /^pick:(\w+)$/ ? $1 : () } keys %$f;
-            @ids = split /,/, $f->{'missing'} // '' if $do eq 'all';
+            @ids = split /,/, $f->{$do} // '' if $do =~ /^(all|programs)$/;
             @cmd = ('setup'); $in = Cpanel::JSON::Dump( { ids => \@ids, values => { map { /^v:(\w+)$/ ? ( $1 => $f->{$_} ) : () } keys %$f } } );
         }
         $ok = 1;
@@ -125,7 +125,8 @@ if ($s) {
 <script>} . slurp('app.js') . '</script>';
 }
 if ($g) {
-    my @it = @{ $g->{'items'} }; my $job = $g->{'job'} // {}; my $run = $job->{'running'}; my $dis = $run ? ' disabled' : '';
+    my @prog = grep { $_->{'group'} eq 'Required programs' } @{ $g->{'items'} }; my @need = grep { $_->{'state'} =~ /^(missing|off)$/ } @prog;
+    my @it = grep { $_->{'group'} ne 'Required programs' } @{ $g->{'items'} }; my $job = $g->{'job'} // {}; my $run = $job->{'running'}; my $dis = $run ? ' disabled' : '';
     my @use = grep { $_->{'state'} ne 'na' } @it; my $on = grep { $_->{'state'} eq 'on' } @use; my @todo = grep { $_->{'state'} !~ /^(on|error)$/ } @use;
     my $n = @use; my $left = @todo; my $pct = $n ? int( 100 * $on / $n ) : 0;
     my ( @groups, %in ); for (@it) { push @groups, $_->{'group'} if !$in{ $_->{'group'} }; push @{ $in{ $_->{'group'} } }, $_; }
@@ -135,20 +136,28 @@ if ($g) {
         print '<section class="card job" id="wabj"' . ( $run ? ' data-run="1"' : '' ) . ' role="status"><h3>' . ( $run ? 'Working on it. This page refreshes itself.' : $job->{'stopped'} ? 'The last change stopped before it finished' : 'Last change' ) . '</h3><ul>'
           . join( '', map { my $w = $_->{'result'}; '<li class="' . esc($w) . '"><span>' . ( $res{$w} // '' ) . '</span><div>' . esc( $_->{'name'} ) . ( $_->{'do'} eq 'off' ? ', turn off' : '' ) . ( $_->{'why'} ? '<p>' . esc( $_->{'why'} ) . '</p>' : '' ) . '</div></li>' } @{ $job->{'steps'} } ) . '</ul></section>';
     }
-    print qq{<form method="post" action="index.cgi?page=security" id="wabg"><button name="do" value="none" class="first" tabindex="-1" aria-hidden="true"></button><input type="hidden" name="missing" value="} . join( ',', map { $_->{'id'} } @todo ) . qq{">
-<section class="card sum"><div><h3>$on of $n on</h3><div class="meter"><i style="width:$pct%"></i></div><p class="hint">} . ( $left ? 'Set up everything at once, or tick what you want in the list. The port list below is separate, because you confirm it yourself.' : 'Everything in the list is on.' ) . '</p></div>'
-      . ( $left ? qq{<button class="main" name="do" value="all" id="waball"$dis>Set up everything ($left)</button>} : '' ) . '</section>';
+    print qq{<form method="post" action="index.cgi?page=security" id="wabg"><button name="do" value="none" class="first" tabindex="-1" aria-hidden="true"></button><input type="hidden" name="programs" value="} . join( ',', map { $_->{'id'} } @need ) . '"><input type="hidden" name="all" value="' . join( ',', map { $_->{'id'} } @todo ) . '">';
+    print '<div class="two start"><section class="card"><h3>Required programs ' . ( @need ? '<span class="pill off">' . @need . ' missing</span>' : '<span class="pill">Ready</span>' ) . '</h3><ul class="prog">';
+    for my $i (@prog) {
+        my ( $id, $st, $e ) = ( $i->{'id'}, $i->{'state'}, esc( $i->{'name'} ) ); my $go = $st =~ /^(missing|off)$/; my $b = $st eq 'off' ? 'Start' : 'Install';
+        print qq{<li><div><b>$e</b> <span class="pill} . ( $st eq 'on' ? '">Installed' : $st eq 'na' ? ' grey">Not needed' : $st eq 'off' ? ' off">Not running' : $st eq 'missing' ? ' off">Not installed' : ' new">Not readable' ) . '</span><p>' . esc( $i->{'text'} ) . '</p>' . ( $i->{'detail'} && $st ne 'off' ? '<p class="now">' . esc( $i->{'detail'} ) . '</p>' : '' ) . '</div>'
+          . ( $go ? qq{<button name="do" value="on:$id" data-name="$e" aria-label="$b $e"$dis>$b</button>} : '' ) . '</li>';
+    }
+    print '</ul>' . ( @need ? '<button class="main" name="do" value="programs"' . $dis . '>Install all (' . @need . ')</button>' : '' ) . '</section>';
+    print qq{<section class="card"><h3>Auto setup</h3><div class="num">$on of $n on</div><div class="meter"><i style="width:$pct%"></i></div>}
+      . ( $left ? '<p class="hint">Turns on these settings with one click. A program that is missing is installed first:</p><ul class="todo">' . join( '', map { '<li>' . esc( $_->{'name'} ) . '</li>' } @todo ) . '</ul><button class="main" name="do" value="all"' . $dis . qq{>Auto setup ($left)</button><p class="hint">To choose yourself, tick settings in the list below and press Set up selected.</p>} : '<p class="hint">Every setting in the list is on.</p>' )
+      . '<p class="hint">Open ports are never changed by Auto setup, because you confirm them yourself.</p></section></div>';
     print '<div class="chips cats" role="group" aria-label="Show a category"><button type="button" class="chip" value="all" aria-pressed="true">All <b>' . "$on/$n" . '</b></button>'
       . join( '', map { my @a = grep { $_->{'state'} ne 'na' } @{ $in{$_} }; my $k = grep { $_->{'state'} eq 'on' } @a; '<button type="button" class="chip" value="' . esc($_) . '" aria-pressed="false">' . esc($_) . " <b>$k/" . @a . '</b></button>' } @groups ) . '</div>';
     for my $name (@groups) {
         print '<section class="grp" data-g="' . esc($name) . '"><h3>' . esc($name) . '</h3><div class="list">';
         for my $i ( @{ $in{$name} } ) {
             my ( $id, $st, $e ) = ( $i->{'id'}, $i->{'state'}, esc( $i->{'name'} ) ); my $p = $pill{$st}; my $can = $st !~ /^(on|na|error)$/;
-            my $label = $st eq 'on' ? ( !$i->{'can_off'} ? 'Installed' : 'On' ) : $p->[1];
+            my $label = $p->[1];
             print '<div class="row item"><div class="pickbox">' . ( $can ? qq{<input type="checkbox" class="pick" name="pick:$id" value="1" aria-label="Select $e"$dis>} : '' ) . qq{</div><div class="what"><b>$e</b> <span class="pill$p->[0]">$label</span><p>} . esc( $i->{'text'} ) . '</p>' . ( $i->{'detail'} ? '<p class="now">' . esc( $i->{'detail'} ) . '</p>' : '' ) . '</div><div class="ctl">';
             if ( my $x = $i->{'field'} ) { if ( $st ne 'na' ) { my $more = $x->{'type'} eq 'number' ? ' min="1" max="999999"' : ''; print '<label class="fld">' . esc( $x->{'label'} ) . qq{ <input type="$x->{type}" name="v:$id" value="} . esc( $x->{'value'} ) . qq{"$more$dis></label>}; } }
             my $ask = esc( $i->{'ask'} );
-            if ($can) { my $b = $st eq 'missing' ? ( $id =~ /^(scan|alert)$/ ? 'Install and turn on' : 'Install' ) : $st eq 'old' ? 'Move here' : $st eq 'part' ? 'Finish' : 'Turn on'; print qq{<button name="do" value="on:$id" data-ask="$ask" aria-label="$b: $e"$dis>$b</button>}; }
+            if ($can) { my $b = $st eq 'old' ? 'Move here' : $st eq 'part' ? 'Finish' : 'Turn on'; print qq{<button name="do" value="on:$id" data-ask="$ask" aria-label="$b: $e"$dis>$b</button>}; }
             elsif ( $st eq 'on' ) {
                 print qq{<button name="do" value="on:$id" aria-label="Save: $e"$dis>Save</button>} if $i->{'field'};
                 print qq{<button name="do" value="scan"$dis>Scan now</button>} if $id eq 'scan';
@@ -162,7 +171,7 @@ if ($g) {
     print qq{<div class="save" id="wabt" hidden><span role="status"></span><button type="button" class="plain" id="wabx">Clear</button><button class="main" name="do" value="picked"$dis>Set up selected</button></div></form>};
     my $w = $g->{'ports'};
     print '<section class="card grp ports" data-g="Firewall"><h3>Open ports ' . ( !$w->{'ready'} ? '<span class="pill off">Firewall not ready</span>' : $w->{'locked'} ? '<span class="pill">Locked</span>' : '<span class="pill off">Not locked</span>' ) . '</h3>';
-    if ( !$w->{'ready'} ) { print '<p class="hint">firewalld is not running, or its default zone accepts everything.</p>'; }
+    if ( !$w->{'ready'} ) { print '<p class="hint">firewalld is not running, or its default zone accepts everything. Install or start it under Required programs.</p>'; }
     elsif ( $w->{'left'} ) {
         my $l = $w->{'left'};
         print qq{<p class="hint">The new ports are on trial. Open WHM and one of your sites in a new private window. If both work, keep them. Without an answer the earlier ports come back by themselves.</p><p class="count" id="wabl" data-left="$l" role="timer">} . sprintf( '%d:%02d', int( $l / 60 ), $l % 60 ) . '</p><div class="acts"><form method="post" action="index.cgi?page=security"><button class="main" name="do" value="ports-keep">Keep the new ports</button></form><form method="post" action="index.cgi?page=security"><button name="do" value="ports-undo">Bring the earlier ports back</button></form></div>';

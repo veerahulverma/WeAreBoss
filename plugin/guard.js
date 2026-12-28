@@ -23,6 +23,7 @@
   document.querySelector('.wab').addEventListener('click', function (ev) {
     var b = ev.target.closest('button[name=do]'); if (!b) return;
     var list = b.value === 'all' ? [].slice.call(picks) : b.value === 'picked' ? chosen() : null, q = b.getAttribute('data-ask');
+    if (b.value === 'programs') q = 'Install:\n- ' + [].map.call(form.querySelectorAll('.prog [data-name]'), function (x) { return x.getAttribute('data-name'); }).join('\n- ') + '\n\nThis can take a few minutes.';
     if (list) {
       var notes = list.map(function (p) { return p.closest('.row').querySelector('.ctl [data-ask]').getAttribute('data-ask'); }).filter(Boolean);
       q = 'Set up:\n- ' + list.map(name).join('\n- ') + (notes.length ? '\n\n' + notes.join('\n') : '');

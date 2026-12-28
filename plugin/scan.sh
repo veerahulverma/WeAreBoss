@@ -1,7 +1,7 @@
 #!/bin/bash
-# WeAreBoss: daily ImunifyAV update and scan. Started by /etc/cron.d/weareboss-scan. Results: /var/log/imav.log
+# WeAreBoss: daily ImunifyAV update and scan. Started by /etc/cron.d/weareboss-scan. Results: /var/log/weareboss-scan.log
 
-LOG=/var/log/imav.log
+LOG=/var/log/weareboss-scan.log
 URL=https://repo.imunify360.cloudlinux.com/defence360/imunify-force-update.sh
 KEY=/etc/pki/rpm-gpg/RPM-GPG-KEY-CloudLinux-Imunify
 SIGNER=9EE467641C635726A184D64B8C55A6628608CB71

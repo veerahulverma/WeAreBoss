@@ -80,7 +80,7 @@ def test(folder):
     except (ValueError, TypeError): ok = False
     if not ok: raise Problem('The new version could not read your rules, so nothing was changed.')
 def reapply():
-    """Lets this version write the saved choices its own way. Versions before 1.7.0 cannot, and keep what is there."""
+    """Lets this version write the saved choices its own way. A version without that command keeps what is there."""
     with open(HOME + '/engine.py') as f:
         if "'apply'" not in f.read(): return True
     return subprocess.run([HOME + '/engine.py', 'apply'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60).returncode == 0

@@ -13,7 +13,7 @@ from tasks import Problem, run, read, save, put, lock, log, contact
 os.environ['HOME'] = '/root'                      # MySQL reads root's sign-in file from there
 HOME = '/usr/local/cpanel/whostmgr/docroot/cgi/weareboss'; ME = HOME + '/guard.py'
 STATE = tasks.DIR + '/guard.json'; JOB = tasks.DIR + '/job.json'; TRIAL = tasks.DIR + '/ports.json'
-SCAN = HOME + '/scan.sh'; ALERT = HOME + '/alert.py'; CRON = '/etc/cron.d/weareboss-scan'; SCANLOG = '/var/log/imav.log'
+SCAN = HOME + '/scan.sh'; ALERT = HOME + '/alert.py'; CRON = '/etc/cron.d/weareboss-scan'
 CPCONF = '/var/cpanel/cpanel.config'; UPCONF = '/etc/cpupdate.conf'; MYCNF = '/etc/my.cnf'
 DOVECOT = '/var/cpanel/conf/dovecot/main'; EA4 = '/etc/cpanel/ea4/ea4.conf'; ALIASES = '/etc/valiases'
 REALIP = '/etc/apache2/conf.d/weareboss-realip.conf'; SCRIPTS = '/usr/local/cpanel/scripts/'
@@ -78,10 +78,10 @@ def old_scans():
         if mark.search(l) or any(mark.search(open(p, errors='replace').read()) for p in files): out.append(l)
     return out
 def scan_look():
-    if not has_av(): return ('na', 'Imunify360 scans on its own.') if av_look()[0] == 'na' else ('missing', 'Needs ImunifyAV. It is installed first.')
+    if not has_av(): return ('na', 'Imunify360 scans on its own.') if av_look()[0] == 'na' else ('off', 'Needs ImunifyAV. It is installed first.')
     try:
-        last = av('malware', 'on-demand', 'list', '--limit', '1').get('items') or []; found = av('malware', 'malicious', 'list', '--limit', '1').get('max_count', 0)
-        said = ('Last scan: %s. ' % day(last[0]['completed']) if last and last[0].get('completed') else 'No scan yet. ') + (many(found, 'file') + ' to check, see WHM > Plugins > ImunifyAV.' if found else 'Nothing harmful listed.')
+        seen = av('malware', 'on-demand', 'list', '--limit', '200').get('items') or []; last = [i['completed'] for i in seen if i.get('completed')]; busy_now = any(i.get('scan_status') in ('running', 'queued') for i in seen); found = av('malware', 'malicious', 'list', '--limit', '1').get('max_count', 0)
+        said = ('A scan is running now. ' if busy_now else 'Last scan: %s. ' % day(max(last)) if last else 'No scan yet. ') + (many(found, 'file') + ' to check, see WHM > Plugins > ImunifyAV.' if found else 'Nothing harmful listed.')
     except (Problem, ValueError, KeyError): said = 'ImunifyAV does not answer right now.'
     old = old_scans()
     if os.path.exists(CRON): return ('part', 'An older scan job also runs. Press Save to remove it.') if old else ('on', 'Every day at %s. %s' % (state()['at'], said))
@@ -112,12 +112,10 @@ def hooks():
     r = av('notifications-config', 'show')['items']['rules']
     return {e: [s for s in r.get(e, {}).get('SCRIPT', {}).get('scripts', []) if r[e]['SCRIPT'].get('enabled')] for e in EVENTS}
 def set_hooks(want): run(AV, 'notifications-config', 'update', json.dumps({'rules': {e: {'SCRIPT': {'enabled': bool(s), 'scripts': s}} for e, s in want.items()}}))
-def is_old(path): return path != ALERT and os.path.basename(path) == 'malware-email-alert'
 def alert_to(): return state()['to'] or contact()
 def alert_look():
-    if not has_av(): return ('na', 'Imunify360 has its own notifications.') if av_look()[0] == 'na' else ('missing', 'Needs ImunifyAV. It is installed first.')
+    if not has_av(): return ('na', 'Imunify360 has its own notifications.') if av_look()[0] == 'na' else ('off', 'Needs ImunifyAV. It is installed first.')
     h = hooks(); mine = [ALERT in s for s in h.values()]
-    if any(is_old(p) for s in h.values() for p in s): return 'old', 'An older script does this. Move it here to control it from this page.'
     if all(mine): return ('on', 'Goes to ' + alert_to()) if alert_to() else ('part', 'No address is set, so nothing is sent.')
     return 'off', 'Would go to ' + (alert_to() or 'nobody. Fill in an address.')
 def address(v):
@@ -126,13 +124,10 @@ def address(v):
     return v
 def alert_on(to=None):
     to = address(to); av_on(); h = hooks()
-    if not to and not state()['to']:
-        for p in {p for s in h.values() for p in s if is_old(p)}:       # keep the address of the older script
-            m = re.search(r'^TO\s*=\s*["\']([^"\']+@[^"\']+)', text(p), re.M); to = to or (m.group(1) if m else '')
     if to: setting('to', '' if to == contact() else to)
     if not alert_to(): raise Problem('Fill in an email address, or set one in WHM > Basic WebHost Manager Setup.')
-    set_hooks({e: [p for p in s if p != ALERT and not is_old(p)] + [ALERT] for e, s in h.items()})
-def alert_off(): set_hooks({e: [p for p in s if p != ALERT and not is_old(p)] for e, s in hooks().items()})
+    set_hooks({e: [p for p in s if p != ALERT] + [ALERT] for e, s in h.items()})
+def alert_off(): set_hooks({e: [p for p in s if p != ALERT] for e, s in hooks().items()})
 
 # ---- WHM settings that are one value in Tweak Settings
 def tweaks():
@@ -346,13 +341,34 @@ def links_on(_=None): ea4_write(LINKS)
 def links_off(): ea4_write({'symlink_protect': 'Off'})
 
 # ---- Firewall
+def active(unit): return subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
+def fwd_look():
+    if active('firewalld'): return 'on', ''
+    for u, n in (('csf', 'CSF'), ('iptables', 'The iptables service'), ('nftables', 'The nftables service'), ('ufw', 'ufw')):
+        if active(u): return 'na', n + ' already manages the firewall here. Two would block each other, so Allow Port and Open ports cannot be used.'
+    return ('off', 'Installed, but not running.') if installed('firewalld') else ('missing', '')
+def fwd_on(_=None):
+    """Every port that a program uses now is opened before the start, so turning it on closes nothing in use."""
+    st, said = fwd_look()
+    if st == 'on': return
+    if st == 'na': raise Problem(said)
+    if st == 'missing': dnf('firewalld')
+    off = lambda *a: run('firewall-offline-cmd', *a); zone = '--zone=' + off('--get-default-zone').split()[-1]
+    want = {'%s/%s' % (p, k) for p, kinds in listening().items() for k in kinds} | {p + '/tcp' for p in ssh_ports()}
+    if '21/tcp' in want: want.add('49152-65534/tcp')          # passive FTP
+    for p in sorted(want): off(zone, '--add-port=' + p)
+    have = set(off(zone, '--list-ports').split())
+    if not {p + '/tcp' for p in ssh_ports()} <= have: raise Problem('The SSH port could not be opened first, so the firewall was not started.')
+    run('systemctl', 'unmask', 'firewalld'); run('systemctl', 'enable', '--now', 'firewalld', limit=120)
 def realip_on_disk(): return any(re.search(r'(?m)^\s*RemoteIPHeader\s', text(p)) for p in glob.glob('/etc/apache2/conf.d/*.conf') + glob.glob('/etc/apache2/conf.d/includes/*.conf'))
 def realip_look():
-    module = bool(glob.glob('/etc/apache2/modules/mod_remoteip.so'))
-    if module and realip_on_disk(): return 'on', 'Logs and blocks use the address of the real visitor, not of Cloudflare.'
-    return ('off', 'Installed, but not set up.') if module else ('missing', '')
+    if module_look()[0] == 'on' and realip_on_disk(): return 'on', 'Logs and blocks use the address of the real visitor, not of Cloudflare.'
+    return 'off', 'Every visitor through Cloudflare looks like Cloudflare.'
+def module_look(): return ('on', '') if glob.glob('/etc/apache2/modules/mod_remoteip.so') else ('missing', '')
+def module_on(_=None):
+    if module_look()[0] != 'on': dnf('ea-apache24-mod_remoteip')
 def realip_on(_=None):
-    if not glob.glob('/etc/apache2/modules/mod_remoteip.so'): dnf('ea-apache24-mod_remoteip')
+    module_on()
     if realip_on_disk(): return
     nets = sorted(cf_list(4) | cf_list(6))
     put(REALIP, '# Written by WeAreBoss. The daily Cloudflare update keeps this list current\n<IfModule remoteip_module>\n    RemoteIPHeader CF-Connecting-IP\n%s</IfModule>\n' % ''.join('    RemoteIPTrustedProxy %s\n' % n for n in nets), 0o644)
@@ -391,7 +407,7 @@ def listening():
     return out
 def ports_now():
     try: s = snap()
-    except Problem: return {'ready': False, 'cf': False}
+    except Problem: return {'ready': False, 'cf': False, 'left': 0}
     n = {'ready': fw('--get-default-zone') != 'trusted' and not re.search(r'target: ACCEPT', fw('--list-all')), 'ssh': ssh_ports(), 'services': [x for x in s['services'] if x != 'dhcpv6-client']}
     n['open'] = sorted((p[:-4] if p.endswith('/tcp') else p for p in s['ports']), key=lambda p: int(re.match(r'\d+', p).group()))
     accept = {(m.group(1)) for m in (re.search(r'source ipset="cloudflare[46]" port port="(\d+)" .*accept$', r) for r in s['rich']) if m}
@@ -469,11 +485,15 @@ def ports_back():
     if 'kept' not in t: raise Problem('There is no earlier port list.')
     trial(snap(), t['kept'])
 
+PROGRAMS = 'Required programs'
 # ---- The list. (id, group, name, what it does, look, on, off, question before it runs)
 reset = tweak({'resetpass': '0', 'resetpass_sub': '0'}, {'resetpass': '1', 'resetpass_sub': '1'}, ('Anyone who can read the contact mailbox can take over an account.', 'Nobody can get into cPanel through a reset email.'))
 rootin = tweak({'account_login_access': 'user'}, {'account_login_access': 'owner_root'}, ('The root or reseller password also opens cPanel accounts.', 'Each account opens with its own password only. WHM can still open it with its cPanel button.'))
 ITEMS = [
-    ('av', 'Malware', 'ImunifyAV scanner', 'Free malware scanner for all accounts.', av_look, av_on, None, ''),
+    ('fwd', PROGRAMS, 'firewalld', 'For Allow Port and Open ports. Every port in use now is opened first, so nothing closes.', fwd_look, fwd_on, None, ''),
+    ('av', PROGRAMS, 'ImunifyAV', 'Free malware scanner. For the daily scan and the malware email.', av_look, av_on, None, ''),
+    ('module', PROGRAMS, 'Apache module mod_remoteip', 'For the real visitor addresses behind Cloudflare.', module_look, module_on, None, ''),
+    ('cfd', PROGRAMS, 'cloudflared', 'Opens WHM through a Cloudflare Tunnel when its port is closed. Connect it afterwards with the command from your Cloudflare dashboard.', cfd_look, cfd_on, None, ''),
     ('scan', 'Malware', 'Daily scan', 'Updates the scanner and checks every account once a day.', scan_look, scan_on, scan_off, ''),
     ('alert', 'Malware', 'Email when malware is found', 'Sends the list of files. It never changes or deletes them.', alert_look, alert_on, alert_off, ''),
     ('reset', 'Sign-in', 'No password reset by email', 'Turns off the reset link on the cPanel sign-in page.') + reset + ('',),
@@ -482,7 +502,6 @@ ITEMS = [
     ('updates', 'Updates', 'cPanel and system updates', 'Installs new versions every night.', up_look, up_on, up_off, ''),
     ('kernel', 'Updates', 'Kernel updates', 'Includes the kernel in the nightly updates.', kernel_look) + kernel[1:] + ('',),
     ('realip', 'Firewall', 'Real visitor addresses', 'Lets Apache see who is behind Cloudflare. Needed before ports 80 and 443 can be limited to Cloudflare.', realip_look, realip_on, realip_off, ''),
-    ('cfd', 'Firewall', 'Cloudflare Tunnel program', 'Lets you open WHM when its port is closed. After installing, connect it with the command from your Cloudflare dashboard.', cfd_look, cfd_on, None, ''),
     ('db', 'Database', 'Database for this server only', 'Closes MySQL or MariaDB to other servers.', db_look, db_on, db_off, 'The database restarts once, so sites can show an error for a few seconds.'),
     ('limit', 'Mail', 'Hourly email limit', 'Keeps a hacked site from sending spam in bulk.', limit_look, limit_on, limit_off, ''),
     ('mailtls', 'Mail', 'Encrypted sign-in for mail apps', 'An app set up without SSL stops working until that is changed in the app.', tls_look, tls_on, tls_off, 'Mail apps that are set up without SSL can no longer sign in.'),

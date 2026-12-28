@@ -120,12 +120,16 @@
 .wab button:disabled{opacity:.5;cursor:not-allowed}
 .wab button.plain{border-color:transparent;background:none;color:var(--link)}
 .wab .first{position:absolute;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
-.wab .sum{display:flex;align-items:center;justify-content:space-between;gap:16px 32px;margin-bottom:16px}
-.wab .sum>div{flex:1;min-width:0}
-.wab .sum h3{font-size:20px;margin-bottom:8px}
-.wab .meter{height:6px;border-radius:6px;background:var(--line);overflow:hidden;max-width:420px;margin-bottom:10px}
+.wab .meter{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-bottom:12px}
 .wab .meter i{display:block;height:100%;background:var(--go)}
-.wab .sum button{flex:none}
+.wab .start{margin-bottom:16px}
+.wab .start .num{margin-bottom:8px}.wab .start .hint{margin-bottom:10px}
+.wab .prog li{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--line)}
+.wab .prog li>div{min-width:0}.wab .prog b{font-weight:600;margin-right:6px}.wab .prog p{color:var(--muted);font-size:13px}
+.wab .prog{margin-bottom:12px}.wab .prog .pill{white-space:nowrap}
+.wab .todo{columns:2;column-gap:24px;margin-bottom:14px}.wab .todo li{padding:2px 0 2px 14px;break-inside:avoid;position:relative}
+.wab .todo li::before{content:"";position:absolute;left:0;top:11px;width:5px;height:5px;border-radius:50%;background:var(--mid)}
+.wab .todo+button{margin-bottom:12px}
 .wab .cats{margin-bottom:4px}
 .wab .grp>h3{font-size:15px;font-weight:600;margin:18px 0 8px}
 .wab .row.item{grid-template-columns:16px minmax(0,1fr) auto;gap:14px;padding:12px 14px}
@@ -134,7 +138,7 @@
 .wab .what p{color:var(--muted)}
 .wab .what p.now,.wab p.now{color:var(--ink);font-size:13px;overflow-wrap:anywhere}
 .wab .item .pill{white-space:nowrap}
-.wab .ctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;max-width:520px}
+.wab .ctl{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;max-width:620px}
 .wab .fld{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
 .wab .fld input{width:auto;height:auto;margin:0;padding:6px 9px;border:1px solid #d3d7de;border-radius:7px;background:#fff;color:var(--ink);font:inherit;font-size:14px;box-shadow:none}
 .wab .fld input[type=number]{width:96px}.wab .fld input[type=email]{width:210px}
@@ -164,7 +168,7 @@
 .wab legend{position:static;width:auto;height:auto;clip-path:none;color:var(--muted);font-size:13px;padding-bottom:3px}
 }
 @media(max-width:560px){
-.wab .sum{flex-direction:column;align-items:stretch}
+.wab .todo{columns:1}
 .wab .fld{flex:1 0 100%;flex-wrap:wrap}.wab .fld input,.wab .fld input[type=email]{flex:1 1 150px;width:auto;font-size:16px}
 .wab{padding-top:18px}
 .wab .bar{flex-direction:column;align-items:stretch}

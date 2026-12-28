@@ -18,6 +18,7 @@ class Problem(Exception): pass
 def run(*cmd, limit=60):
     try: p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=limit)
     except subprocess.TimeoutExpired: raise Problem('%s took too long.' % cmd[0])
+    except FileNotFoundError: raise Problem('%s was not found on this server.' % os.path.basename(cmd[0]))
     out = p.stdout.decode('utf-8', 'replace')
     if p.returncode: raise Problem('%s: %s' % (os.path.basename(cmd[0]), hide(out.strip()[-300:]) or 'failed'))
     return out
@@ -134,7 +135,8 @@ def https(want):
 # ---- Cloudflare address list
 def entries(v, permanent): return set(run('firewall-cmd', *(['--permanent'] if permanent else []), '--ipset=cloudflare%d' % v, '--get-entries').split())
 def ready():
-    have = run('firewall-cmd', '--permanent', '--get-ipsets').split()
+    try: have = run('firewall-cmd', '--permanent', '--get-ipsets').split()
+    except Problem: return False                  # no firewalld yet
     return 'cloudflare4' in have and 'cloudflare6' in have
 def guarded():
     r = run('firewall-cmd', '--list-rich-rules')

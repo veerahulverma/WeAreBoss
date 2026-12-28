@@ -63,7 +63,13 @@ def fill(t, v, chain, want):
     drop(t, v, chain); t.addChain(v, 'filter', chain)
     for i, a in enumerate(want): t.addRule(v, 'filter', chain, i, a)
     t.addRule(v, 'filter', 'INPUT', 0, jump(chain))
+def running():
+    try: return subprocess.run(['firewall-cmd', '--state'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except FileNotFoundError: return False
 def apply(s):
+    if not running():
+        if not s['rules']: return
+        raise SystemExit('firewalld is not running. Install or start it on the Security page first.')
     from firewall.client import FirewallClient
     fw = FirewallClient(); want = rules(s); saved = fw.config().direct()
     for t in (saved, fw):                       # saved copy first, then the running one
