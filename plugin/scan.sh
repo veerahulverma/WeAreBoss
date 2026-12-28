@@ -34,7 +34,11 @@ else
 fi
 
 # Update ImunifyAV's database and signatures
-run imunify-antivirus checkdb
+# The check refuses to run while ImunifyAV is awake, for example after the Security page was opened
+if imunify-antivirus checkdb 2>&1 | tee "$W/db" && [ "${PIPESTATUS[0]}" = 0 ]; then say "OK database check"
+elif grep -q 'service is running' "$W/db"; then say "SKIPPED database check, ImunifyAV is in use"
+else say "FAILED database check"
+fi
 run imunify-antivirus update
 
 # Scan all users. This only queues the scans, they go on in the background
