@@ -1,0 +1,34 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: AlmaLinux ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [8, 9]
+    container: almalinux:${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v7
+      # platform-python is the Python that the plugin runs with on a server
+      - run: dnf -y -q install platform-python perl-interpreter || dnf -y -q install python3 perl-interpreter
+      - name: Every file has to compile
+        run: |
+          python=$(command -v /usr/libexec/platform-python || command -v python3)
+          $python --version
+          $python -m compileall -q plugin
+          for f in install.sh uninstall.sh plugin/scan.sh; do bash -n $f; done
+      - name: Tests
+        run: |
+          python=$(command -v /usr/libexec/platform-python || command -v python3)
+          $python -m unittest discover -v tests
