@@ -179,8 +179,10 @@ def is_busy(newest_first):
     return bool(newest_first) and newest_first[0]['state'] == 'busy'
 
 
+GONE = 'Files were deleted while the backup ran. Everything else was saved.'
 # The first group are the lines on which cPanel itself calls a backup failed
 SIGNS = [
+    (r'^\[[^]]*\] /.*: Unable to open directory: No such file or directory', GONE),
     (r'No space left|Disk quota exceeded', 'The disk was full.'),
     (
         r'not enough (?:free )?(?:disk )?space|minimum free space|too low\. Backups will not run',
@@ -227,6 +229,15 @@ def troubles(at):
         if len(out) >= 60:
             break
     return out
+
+
+def only_deleted(at):
+    """cPanel calls a run faulty too when somebody deletes a folder while it is copied. Nothing is wrong then."""
+    if {words for _who, words, _line in troubles(at)} != {GONE}:
+        return False
+    log = core.peek('%s/%d.log' % (LOGS, at), 8000000)
+    warned = re.findall(r'(?m)^\[[^]]*\] (?:warn|error|die) \[backup\] (.*)$', log)
+    return all(l.startswith('Pruning of backup files skipped') for l in warned)
 
 
 def disks(path):
@@ -424,7 +435,7 @@ def doubts(w, u, copies):
     words = lacks(w['state']['tests'].get(key(u, last)) or {})
     if words:
         return words
-    said = [words for who, words, _line in w['troubles'] if who == u]
+    said = [words for who, words, _line in w['troubles'] if who == u and words != GONE]
     if said:
         return 'In the last run: ' + ' '.join(said)
     if not last['size']:
@@ -504,6 +515,9 @@ def world():
         w['state']['tests'] = {}
     if w['runs'] and w['runs'][0]['state'] in ('bad', 'part', 'cut'):
         w['troubles'] = troubles(w['runs'][0]['at'])
+    for r in w['runs']:
+        if r['state'] == 'part' and only_deleted(r['at']):
+            r['state'] = 'good'
     w['judged'] = {u: judge(w, u) for u in w['users']}
     w['next'], w['guess'] = needed(w)
     # without disk quotas WHM knows no sizes
@@ -1525,7 +1539,8 @@ def runs_cards(w):
     out = ''
     if w['troubles']:
         rows = [[who or 'All', words, line] for who, words, line in w['troubles']]
-        out += ui.card('Errors of the last run', ui.table(['Account', 'What happened', 'Line in the log'], rows))
+        title = 'Errors of the last run' if last_run(w)['state'] != 'good' else 'Notes about the last run'
+        out += ui.card(title, ui.table(['Account', 'What happened', 'Line in the log'], rows))
     if len(w['runs']) > 1:
         rows = [[when(r['at']), Html(pill(*STATES[r['state']])), took(r)] for r in w['runs']]
         out += ui.card('Runs', ui.table(['Started', 'State', 'Took'], rows))
@@ -1569,7 +1584,7 @@ def where(w, d):
         return name + ', only for logs'
     if w['sent'] is None:
         return name + ', on. When a copy arrived is not known'
-    times = list(w['sent'].get(d['id'], {}).values())
+    times = [t for u, t in w['sent'].get(d['id'], {}).items() if u in w['users']]
     if not times:
         return name + ', on. No finished copy is recorded'
     text = '%s, on. Last copy sent %s' % (name, when(max(times)))

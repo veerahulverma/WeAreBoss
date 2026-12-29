@@ -358,15 +358,19 @@ UNITS = ('memcached', 'valkey', 'redis', 'clamd', 'nginx', 'imunify-antivirus')
 
 
 def units():
-    """{unit: {'on', 'auto': starts with the server, 'mem': bytes}}"""
+    """{unit: {'on', 'asleep', 'auto': starts with the server, 'mem': bytes}}. A program is asleep when it ended because
+    nobody needs it, and a socket wakes it at the next question. That counts as on."""
     found = {}
-    said = out('systemctl', 'show', '-p', 'Id,ActiveState,UnitFileState,MemoryCurrent', *UNITS)[1]
+    said = out('systemctl', 'show', '-p', 'Id,ActiveState,UnitFileState,MemoryCurrent,TriggeredBy', *UNITS)[1]
     for block in said.split('\n\n'):
         d = dict(l.split('=', 1) for l in block.splitlines() if '=' in l)
         mem = d.get('MemoryCurrent', '')
         if d.get('Id'):
+            state, wakers = d.get('ActiveState'), d.get('TriggeredBy', '').split()
+            asleep = state in ('inactive', 'deactivating') and any(map(core.is_active, wakers))
             found[d['Id'].replace('.service', '')] = {
-                'on': d.get('ActiveState') in ('active', 'reloading'),
+                'on': state in ('active', 'activating', 'reloading') or asleep,
+                'asleep': asleep,
                 'auto': d.get('UnitFileState') == 'enabled',
                 'mem': int(mem) if mem.isdigit() and len(mem) < 15 else 0,
             }
@@ -1952,8 +1956,11 @@ def row_note(i, s, f):
     """The line below the name of a program"""
     said = []
     if s['state'] == 'on':
-        mem = f['units'].get(unit_of(i, s['pkg']), {}).get('mem', 0)
-        if mem > 2**20:
+        u = f['units'].get(unit_of(i, s['pkg']), {})
+        mem = u.get('mem', 0)
+        if u.get('asleep'):
+            said.append('It sleeps now and wakes up by itself when it is needed.')
+        elif mem > 2**20:
             said.append('Uses %s of memory now.' % core.size(mem))
     elif s['state'] == 'down':
         said.append('It is installed, but it does not run.')

@@ -168,7 +168,7 @@ If a file was open, change the passwords in it. Somebody may have seen it alread
 
 ## Malware
 
-Uses the free scanner ImunifyAV, which WeAreBoss installs. The scan every night is a switch on the *Protection* page.
+Uses the free scanner ImunifyAV, which WeAreBoss installs. The daily scan runs only while its switch is on. You find the switch and the time of the scan here and on the *Protection* page. ImunifyAV ends by itself when it has nothing to do and wakes up when it is needed, so WeAreBoss does not report that as a problem.
 
 - **Overview:** scan one account or all, see what runs and what waits, stop a scan. *Second opinion* reads one account with ClamAV too.
 - **Harmful files:** look at the first lines of a file as text, scan it again, **lock it away**, or mark it as harmless.

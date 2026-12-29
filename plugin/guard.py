@@ -110,7 +110,8 @@ def has_av():
 
 
 def av(*args):
-    return json.loads(run(AV, *args, '--json'))
+    said = run(AV, *args, '--json')
+    return json.JSONDecoder().raw_decode(said, said.index('{'))[0]  # a warning can stand before the answer
 
 
 def fetch(url, path):
@@ -1455,31 +1456,35 @@ def start(steps):
     run('systemd-run', '--quiet', '--collect', '--unit=' + UNIT, ME, 'job')
 
 
+def change(id, do, value=''):
+    """Turns one setting on or off and looks whether it worked"""
+    i = BY[id]
+    if do == 'on':
+        i[5](value or None)
+        st, said = look(id)
+        if st != 'on':
+            raise Problem('It ran, but the setting is not fully on. ' + said)
+        if id in (state().get('left') or []):
+            leave(id, False)
+    else:
+        i[6]()
+    core.record('security', '%s: %s' % (i[2], 'installed' if i[1] == PROGRAMS else 'turned ' + do))
+
+
 def job():
     j = read(JOB, {})
     held = lock('guard')
     for s in j.get('steps', []):
         s['result'] = 'running'
         save(JOB, j)
-        i = BY[s['id']]
         try:
-            if s['do'] == 'on':
-                i[5](s.get('value') or None)
-                st, said = look(s['id'])
-                if st != 'on':
-                    raise Problem('It ran, but the setting is not fully on. ' + said)
-                if s['id'] in (state().get('left') or []):
-                    leave(s['id'], False)
-            else:
-                i[6]()
+            change(s['id'], s['do'], s.get('value'))
             s['result'] = 'done'
         except Exception as e:
             s['result'] = 'failed'
             s['why'] = str(e)[:400] if isinstance(e, Problem) else 'Unexpected problem (%s).' % type(e).__name__
-        if s['result'] == 'done':
-            core.record('security', '%s: %s' % (i[2], 'installed' if i[1] == PROGRAMS else 'turned ' + s['do']))
-        else:
-            log('%s: failed. %s' % (i[2], s['why']))
+        if s['result'] == 'failed':
+            log('%s: failed. %s' % (BY[s['id']][2], s['why']))
         save(JOB, j)
     j['running'] = False
     save(JOB, j)
