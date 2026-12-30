@@ -107,7 +107,9 @@ The Dashboard changes nothing on the server.
 - **Server slow:** which accounts, programs and database queries that use the most right now.
 - **Support report:** a text for somebody who helps you. Passwords, tokens and email addresses are masked, but read it before you send it.
 
-This page only reads. It changes nothing.
+**Clear all errors** empties the error logs in this list, on the server and in the accounts. A packed copy is kept first in `/var/cpanel/weareboss/cleared-logs/`, for the last three times. The mail log is the record of all mail, and cPanel protects its own log, so these two are not emptied: their older errors are only left out of the list.
+
+The other parts of this page only read, except for the restart buttons and the switch of the slow query log.
 
 ## Protection
 

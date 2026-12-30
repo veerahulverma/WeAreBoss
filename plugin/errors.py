@@ -2,7 +2,7 @@
 Attack messages of ModSecurity are left out. Files below /home belong to customers: no link is followed at the end,
 and a file has to belong to the account itself, so a linked folder cannot show somebody else's file."""
 
-import os, re, pwd, glob, time, calendar, itertools, subprocess
+import os, re, pwd, glob, gzip, time, shutil, calendar, itertools, subprocess
 import core
 
 APACHE = '/etc/apache2/logs/error_log'
@@ -20,6 +20,8 @@ SOURCES = [
     ('pm2', 'PM2 programs'),
 ]
 WEEK = 7 * 86400
+CLEARED = core.DIR + '/errors-cleared.json'
+COPIES = core.DIR + '/cleared-logs'
 
 E = 'WHM > EasyApache 4'
 INI = 'WHM > MultiPHP INI Editor'
@@ -1330,6 +1332,56 @@ def dbfile():
     return '/var/log/mysqld.log' if os.path.exists('/var/log/mysqld.log') else ''
 
 
+def cleared():
+    """When the list was last cleared, or 0"""
+    return core.read(CLEARED, {}).get('at', 0)
+
+
+def empty(path, owners, copy):
+    """Saves a packed copy of a log and empties it. False if there is nothing to do. A file of a customer has to belong
+    to the account and must have only one name."""
+    fd = os.open(path, os.O_RDWR | os.O_NONBLOCK | (os.O_NOFOLLOW if owners else 0))
+    with os.fdopen(fd, 'r+b', buffering=0) as log:
+        st = os.fstat(fd)
+        if (st.st_mode & 0o170000) != 0o100000 or owners and (st.st_uid not in owners or st.st_nlink != 1):
+            raise OSError('not a log of this account')
+        if not st.st_size:
+            return False
+        with gzip.open(copy, 'xb', compresslevel=1) as out:
+            shutil.copyfileobj(log, out, 1 << 20)
+        log.truncate(0)
+    return True
+
+
+def clear():
+    """Empties all logs of the list. The mail log stays as the record of all mail, and cPanel protects its own log: the
+    list only leaves out what is older than now. Returns (logs emptied, logs that could not be emptied, folder of the copies).
+    """
+    logs = [
+        (log[0], log[3])
+        for log in files(Map(), True)[0]
+        if log[0] not in (EXIM + 'mainlog', CPANEL) and os.path.exists(log[0])
+    ]
+    need = sum(os.lstat(os.path.realpath(p)).st_size for p, _owners in logs)
+    os.makedirs(COPIES, 0o700, exist_ok=True)
+    if shutil.disk_usage(COPIES).free < need + (1 << 30):
+        raise core.Problem('There is not enough free space for the copies. Nothing was cleared.')
+    folder = '%s/%s' % (COPIES, time.strftime('%Y%m%d-%H%M%S'))
+    os.mkdir(folder, 0o700)
+    done = 0
+    failed = 0
+    for i, (path, owners) in enumerate(logs):
+        name = re.sub(r'[^A-Za-z0-9._-]', '_', path.strip('/'))[-150:]
+        try:
+            done += empty(path, owners, '%s/%04d-%s.gz' % (folder, i, name))
+        except OSError:
+            failed += 1
+    core.save(CLEARED, {'at': time.time()})
+    for old in sorted(os.listdir(COPIES))[:-3]:
+        shutil.rmtree(COPIES + '/' + old, ignore_errors=True)
+    return done, failed, folder
+
+
 def printable(path):
     # WHM's JSON reader fails on lone surrogates
     return path.encode('utf-8', 'surrogateescape').decode('utf-8', 'replace')
@@ -1384,7 +1436,7 @@ def read_log(log, m, groups, start, limit):
     data = got = None  # a deep reading of a big log would need the memory twice
     if parse is p_apache:
         lines = [l for l in lines if b'ModSecurity' not in l]
-    hour_ago, day_ago, week_ago = start - 3600, start - 86400, start - WEEK
+    hour_ago, day_ago, week_ago = start - 3600, start - 86400, max(start - WEEK, cleared())
     out = {'done': True, 'oldest': st.st_mtime, 'hour': 0, 'day': 0}
     known = {}
     too_old = 0
@@ -1401,7 +1453,7 @@ def read_log(log, m, groups, start, limit):
         rough = not at
         if rough:
             at = st.st_mtime
-        if at < week_ago:
+        if at <= week_ago:
             too_old += 1
             if too_old > 200:
                 cut = False
@@ -1485,6 +1537,7 @@ def scan(deep=False, only=None, limit=1.8):
         if not r['whole']:
             cut.append([printable(log[0]), int(r['oldest'])])
         hours = 23 if r['whole'] else min(23, (start - 3600 - r['oldest']) / 3600)
+        hours = min(hours, (start - 3600 - cleared()) / 3600)
         if hours >= 2:
             this_hour += r['hour']
             usual += r['day'] / hours

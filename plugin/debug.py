@@ -120,6 +120,18 @@ def job_errors():
     )
 
 
+def job_clear():
+    held = core.lock('debug-errors')
+    try:
+        done, failed, folder = errors.clear()
+        core.cached('debug-errors', 0, errors.scan, True)
+    finally:
+        held.close()
+    core.record('debug', 'Cleared the errors in %s' % many(done, 'log file'))
+    left = ' %s could not be emptied.' % many(failed, 'file') if failed else ''
+    return '%s emptied.%s Copies are in %s.' % (many(done, 'log file'), left, folder)
+
+
 PERIOD = [('1', 'Last hour'), ('24', 'Last 24 hours'), ('168', 'Last 7 days')]
 
 
@@ -200,6 +212,12 @@ def not_read(r):
     return out
 
 
+CLEAR = (
+    'Clear all errors now? This empties the error logs of the server and of all accounts. A copy is kept for you in the'
+    ' data folder of WeAreBoss.'
+)
+
+
 def errors_tab(f):
     r = found()
     hours = f.get('hours') if f.get('hours') in dict(PERIOD) else '24'
@@ -235,11 +253,16 @@ def errors_tab(f):
     )
     if len(show) > 150:
         said += ' The first 150 are shown. Use the choices above to see fewer.'
+    if errors.cleared():
+        said += ' Cleared %s.' % core.when(errors.cleared())
     gaps = not_read(r)
     deeper = ui.button('deep', 'Read more in the background') if gaps and not r['deep'] else ''
+    wipe = ui.button('clear', 'Clear all errors', ask=CLEAR, off=not r['groups'])
     state = ui.form(
         'debug',
-        ui.hint(said) + (ui.hint(' '.join(gaps)) if gaps else '') + ui.acts(ui.button('refresh', 'Refresh'), deeper),
+        ui.hint(said)
+        + (ui.hint(' '.join(gaps)) if gaps else '')
+        + ui.acts(ui.button('refresh', 'Refresh'), deeper, wipe),
         tab='errors',
     )
     rows = [error_row(g, g['n'][n]) for g in show[:150]]
@@ -2856,6 +2879,9 @@ def do_it(do, f):
     if do == 'refresh':
         found(True)
         return q(tab='errors')
+    if do == 'clear':
+        start('errors', 'Clear all errors', 'clear')
+        return q(tab='errors')
     if do == 'deep':
         start('errors', 'Read more of the logs', 'errors')
         return q(tab='errors')
@@ -3002,6 +3028,7 @@ def issues():
 
 JOBS = {
     'errors': job_errors,
+    'clear': job_clear,
     'restart': restart,
     'tables': job_tables,
     'places': job_places,
